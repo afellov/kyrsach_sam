@@ -5,13 +5,15 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
 
+import '../models/ai_config.dart';
 import '../models/class_node.dart';
 import '../models/class_relation.dart';
+import '../services/local_ai_service.dart';
 import '../services/project_scanner.dart';
 import '../services/storage_service.dart';
 
 // --- РАЗДЕЛЫ ЦЕНТРАЛЬНОЙ ПАНЕЛИ ---
-enum AnalysisSection { graph, structure, files, health, anomalies }
+enum AnalysisSection { graph, structure, files, health, anomalies, ai }
 
 // --- ВСПОМОГАТЕЛЬНЫЕ МОДЕЛИ ДЛЯ ДЕРЕВА НАСЛЕДОВАНИЯ ---
 class HierarchyItem {
@@ -84,6 +86,25 @@ class SearchFiles extends ProjectEvent {
   List<Object?> get props => [query];
 }
 
+// Поиск по названию класса на вкладке "Структура"
+class SearchStructureClasses extends ProjectEvent {
+  final String query;
+  const SearchStructureClasses(this.query);
+  @override
+  List<Object?> get props => [query];
+}
+
+// Сохранить настройки локальной ИИ и получить итог анализа
+class GenerateAiSummary extends ProjectEvent {
+  final AiConfig config;
+  final String projectName;
+
+  const GenerateAiSummary({required this.config, required this.projectName});
+
+  @override
+  List<Object?> get props => [config, projectName];
+}
+
 // Пометить аномалию как допустимую / вернуть обратно
 class ToggleAnomalyIgnored extends ProjectEvent {
   final ClassNode node;
@@ -132,6 +153,17 @@ class ProjectLoaded extends ProjectState {
   final AnalysisSection section;
   final bool hideIsolated;
   final String filesQuery;
+  final String structureQuery;
+
+  // Локальная ИИ: настройки, итог и состояние запроса
+  final AiConfig aiConfig;
+  final String aiSummary;
+  final bool aiLoading;
+  final String? aiError;
+
+  // Показывать ли подсказку по быстрому старту.
+  // Скрывается после первой генерации и не сохраняется между запусками.
+  final bool aiHintVisible;
 
   const ProjectLoaded({
     required this.nodes,
@@ -146,6 +178,12 @@ class ProjectLoaded extends ProjectState {
     this.section = AnalysisSection.graph,
     this.hideIsolated = false,
     this.filesQuery = '',
+    this.structureQuery = '',
+    this.aiConfig = AiConfig.defaults,
+    this.aiSummary = '',
+    this.aiLoading = false,
+    this.aiError,
+    this.aiHintVisible = true,
   });
 
   // Удобное копирование состояния без ручного перечисления всех полей
@@ -163,6 +201,13 @@ class ProjectLoaded extends ProjectState {
     AnalysisSection? section,
     bool? hideIsolated,
     String? filesQuery,
+    String? structureQuery,
+    AiConfig? aiConfig,
+    String? aiSummary,
+    bool? aiLoading,
+    String? aiError,
+    bool? aiHintVisible,
+    bool resetAiError = false,
   }) {
     return ProjectLoaded(
       nodes: nodes ?? this.nodes,
@@ -179,6 +224,12 @@ class ProjectLoaded extends ProjectState {
       section: section ?? this.section,
       hideIsolated: hideIsolated ?? this.hideIsolated,
       filesQuery: filesQuery ?? this.filesQuery,
+      structureQuery: structureQuery ?? this.structureQuery,
+      aiConfig: aiConfig ?? this.aiConfig,
+      aiSummary: aiSummary ?? this.aiSummary,
+      aiLoading: aiLoading ?? this.aiLoading,
+      aiError: resetAiError ? null : (aiError ?? this.aiError),
+      aiHintVisible: aiHintVisible ?? this.aiHintVisible,
     );
   }
 
@@ -365,6 +416,56 @@ class ProjectLoaded extends ProjectState {
       ..sort(_compareNodes);
   }
 
+  // --- Поиск по названию класса на вкладке «Структура» ---
+
+  bool _matchesStructureQuery(ClassNode node) {
+    final query = structureQuery.trim().toLowerCase();
+    if (query.isEmpty) return true;
+    return node.name.toLowerCase().contains(query);
+  }
+
+  // Сколько классов подходит под поиск (для счётчика на вкладке).
+  List<ClassNode> get structureMatches =>
+      nodes.where(_matchesStructureQuery).toList()..sort(_compareNodes);
+
+  // Деревья с учётом поиска: оставляем найденные классы и их предков,
+  // чтобы было видно, от кого они наследуются.
+  List<HierarchyGroup> get filteredHierarchyGroups {
+    if (structureQuery.trim().isEmpty) return hierarchyGroups;
+
+    final result = <HierarchyGroup>[];
+    for (final group in hierarchyGroups) {
+      final keepIds = <String>{};
+      final path = <String>[];
+
+      for (final item in group.items) {
+        while (path.length > item.depth) {
+          path.removeLast();
+        }
+        if (_matchesStructureQuery(item.node)) {
+          keepIds.addAll(path);
+          keepIds.add(item.node.id);
+        }
+        path.add(item.node.id);
+      }
+
+      if (keepIds.isEmpty) continue;
+      result.add(
+        HierarchyGroup(
+          root: group.root,
+          items: group.items
+              .where((item) => keepIds.contains(item.node.id))
+              .toList(),
+        ),
+      );
+    }
+    return result;
+  }
+
+  // Классы без наследования с учётом поиска.
+  List<ClassNode> get filteredStandaloneClasses =>
+      standaloneClasses.where(_matchesStructureQuery).toList();
+
   // Узлы для графа с учётом фильтра изолированных классов.
   // Ограничение количества отрисовываемых узлов выполняет сам граф,
   // чтобы не терять данные и не показывать пустую область.
@@ -395,6 +496,58 @@ class ProjectLoaded extends ProjectState {
     }
     return '✅ Класс выглядит архитектурно чистым. '
         'Количество связей в норме.';
+  }
+
+  // Промпт для локальной ИИ: только факты из анализа, без лишнего.
+  String buildAiPrompt(String projectName) {
+    final byUsage = [...nodes]
+      ..sort((a, b) => incomingCount(b.id).compareTo(incomingCount(a.id)));
+    final topUsed = byUsage
+        .where((n) => incomingCount(n.id) > 0)
+        .take(5)
+        .toList();
+
+    final buffer = StringBuffer();
+    buffer.writeln('Проект: $projectName');
+    buffer.writeln(
+      'Файлов: $filesCount, классов: ${nodes.length}, '
+      'связей: ${relations.length}, абстракций: ${abstractClasses.length}.',
+    );
+    buffer.writeln('Оценка здоровья: $healthScore/100.');
+    buffer.writeln(
+      'Активных аномалий (God Object): ${anomalyNodeIds.length}. '
+      'Изолированных классов: ${isolatedNodeIds.length}.',
+    );
+
+    if (anomalyNodes.isNotEmpty) {
+      buffer.writeln('Аномалии:');
+      for (final node in anomalyNodes.take(5)) {
+        buffer.writeln(
+          '- ${node.name} (${node.language}), используют '
+          '${incomingCount(node.id)} классов',
+        );
+      }
+    }
+
+    if (topUsed.isNotEmpty) {
+      buffer.writeln('Самые используемые классы:');
+      for (final node in topUsed) {
+        buffer.writeln('- ${node.name}: ${incomingCount(node.id)} связей');
+      }
+    }
+
+    buffer.writeln();
+    buffer.writeln(
+      'Напиши итог анализа проекта СТРОГО на русском языке: 5–8 предложений. '
+      'Сначала общая оценка архитектуры, затем главные проблемы и '
+      '2–3 конкретные рекомендации. Не выдумывай классы и цифры, '
+      'которых нет выше.\n'
+      'ВАЖНО: весь текст должен быть русским. Запрещены английские слова и '
+      'фразы (например, "appears to be", "improve", "achieved"). '
+      'Исключение — только имена классов, файлов и названий технологий, '
+      'они остаются как в коде.',
+    );
+    return buffer.toString();
   }
 
   // Текстовый отчёт для экспорта
@@ -473,6 +626,14 @@ class ProjectLoaded extends ProjectState {
         buffer.writeln('   Файл: ${node.filePath}');
       }
     }
+    buffer.writeln();
+
+    if (aiSummary.trim().isNotEmpty) {
+      buffer.writeln('ИТОГ ОТ ЛОКАЛЬНОЙ ИИ');
+      buffer.writeln(line);
+      buffer.writeln(aiSummary.trim());
+      buffer.writeln();
+    }
 
     return buffer.toString();
   }
@@ -491,6 +652,12 @@ class ProjectLoaded extends ProjectState {
     section,
     hideIsolated,
     filesQuery,
+    structureQuery,
+    aiConfig,
+    aiSummary,
+    aiLoading,
+    aiError,
+    aiHintVisible,
   ];
 }
 
@@ -509,6 +676,8 @@ class ProjectBloc extends Bloc<ProjectEvent, ProjectState> {
       try {
         // Загружаем исключённые аномалии (свои для каждого проекта)
         final ignored = await _storage.getIgnoredAnomalies(event.path);
+        // И настройки локальной ИИ (общие для всех проектов)
+        final aiConfig = await _storage.getAiConfig();
 
         // 1. Сканируем проект в отдельном изоляте, чтобы не вешать UI.
         final (nodes, relations, filesCount) = await _scanInIsolate(event.path);
@@ -567,6 +736,7 @@ class ProjectBloc extends Bloc<ProjectEvent, ProjectState> {
             anomalyNodeIds: activeAnomalies,
             isolatedNodeIds: isolated,
             healthScore: score,
+            aiConfig: aiConfig,
           ),
         );
       } catch (e) {
@@ -604,6 +774,60 @@ class ProjectBloc extends Bloc<ProjectEvent, ProjectState> {
       if (state is ProjectLoaded) {
         final currentState = state as ProjectLoaded;
         emit(currentState.copyWith(filesQuery: event.query));
+      }
+    });
+
+    on<SearchStructureClasses>((event, emit) {
+      if (state is ProjectLoaded) {
+        final currentState = state as ProjectLoaded;
+        emit(currentState.copyWith(structureQuery: event.query));
+      }
+    });
+
+    on<GenerateAiSummary>((event, emit) async {
+      if (state is! ProjectLoaded) return;
+      final current = state as ProjectLoaded;
+      final config = event.config;
+
+      // Настройки сохраняем сразу: они пригодятся при следующем запуске.
+      await _storage.saveAiConfig(config);
+      if (isClosed) return;
+
+      if (!config.isConfigured) {
+        emit(
+          current.copyWith(
+            aiConfig: config,
+            aiLoading: false,
+            aiHintVisible: false,
+            aiError: 'Укажите URL и модель локальной ИИ.',
+          ),
+        );
+        return;
+      }
+
+      emit(
+        current.copyWith(
+          aiConfig: config,
+          aiLoading: true,
+          aiHintVisible: false,
+          resetAiError: true,
+        ),
+      );
+
+      try {
+        final summary = await LocalAiService().generateSummary(
+          config: config,
+          prompt: current.buildAiPrompt(event.projectName),
+        );
+        if (isClosed) return;
+        final latest = state;
+        if (latest is! ProjectLoaded) return;
+        emit(latest.copyWith(aiLoading: false, aiSummary: summary));
+      } catch (e) {
+        if (isClosed) return;
+        final latest = state;
+        if (latest is! ProjectLoaded) return;
+        emit(latest.copyWith(aiLoading: false, aiError: e.toString()));
       }
     });
 

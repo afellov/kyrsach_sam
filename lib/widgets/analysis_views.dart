@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
 
 import '../blocs/project_bloc.dart';
+import '../models/ai_config.dart';
 import '../models/class_node.dart';
 import '../services/editor_service.dart';
 
@@ -180,17 +181,46 @@ class _FileTile extends StatelessWidget {
 }
 
 // ==================== ВКЛАДКА "СТРУКТУРА" ====================
-class StructureView extends StatelessWidget {
+class StructureView extends StatefulWidget {
   final ProjectLoaded state;
 
   const StructureView({super.key, required this.state});
 
   @override
-  Widget build(BuildContext context) {
-    final groups = state.hierarchyGroups;
-    final standalone = state.standaloneClasses;
+  State<StructureView> createState() => _StructureViewState();
+}
 
-    if (groups.isEmpty && standalone.isEmpty) {
+class _StructureViewState extends State<StructureView> {
+  late final TextEditingController _searchController;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController = TextEditingController(
+      text: widget.state.structureQuery,
+    );
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _search(String value) {
+    context.read<ProjectBloc>().add(SearchStructureClasses(value));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    final groups = state.filteredHierarchyGroups;
+    final standalone = state.filteredStandaloneClasses;
+    final query = state.structureQuery.trim();
+    final hasQuery = query.isNotEmpty;
+    final matches = state.structureMatches;
+
+    if (state.nodes.isEmpty) {
       return const _EmptyView(
         icon: Icons.account_tree,
         text: 'Классы не найдены',
@@ -207,35 +237,90 @@ class StructureView extends StatelessWidget {
             title: 'Структура классов',
             subtitle:
                 'Дерево наследования: базовые классы и их реализации. '
-                'Нажмите на класс или значок ↗, чтобы открыть его в VS Code.',
+                'Нажмите на класс или значок VS Code, чтобы открыть его.',
           ),
           const SizedBox(height: 16),
-          if (groups.isEmpty)
-            const _InfoBox(
-              text:
-                  'Наследование между классами не найдено. '
-                  'Все классы показаны ниже.',
-            )
-          else
-            ...groups.map((group) => _HierarchyCard(group: group)),
-          if (standalone.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text(
-              'Без наследования (${standalone.length})',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
+          TextField(
+            controller: _searchController,
+            onChanged: _search,
+            style: const TextStyle(color: Colors.white, fontSize: 13),
+            decoration: InputDecoration(
+              hintText: 'Поиск по названию класса',
+              hintStyle: const TextStyle(color: Colors.white38, fontSize: 13),
+              prefixIcon: const Icon(
+                Icons.search,
+                size: 18,
+                color: Colors.white54,
+              ),
+              suffixIcon: hasQuery
+                  ? IconButton(
+                      tooltip: 'Очистить',
+                      icon: const Icon(
+                        Icons.close,
+                        size: 16,
+                        color: Colors.white54,
+                      ),
+                      onPressed: () {
+                        _searchController.clear();
+                        _search('');
+                      },
+                    )
+                  : null,
+              filled: true,
+              fillColor: const Color(0xFF252526),
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 12,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(color: Colors.white12),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(color: Colors.purpleAccent),
               ),
             ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: standalone
-                  .map((node) => _ClassChip(node: node))
-                  .toList(),
+          ),
+          if (hasQuery) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Найдено классов: ${matches.length} из ${state.nodes.length}',
+              style: const TextStyle(color: Colors.white54, fontSize: 12),
             ),
+          ],
+          const SizedBox(height: 16),
+          if (hasQuery && matches.isEmpty)
+            _InfoBox(text: 'По названию «$query» классы не найдены.')
+          else ...[
+            if (groups.isEmpty && !hasQuery)
+              const _InfoBox(
+                text:
+                    'Наследование между классами не найдено. '
+                    'Все классы показаны ниже.',
+              )
+            else
+              ...groups.map((group) => _HierarchyCard(group: group)),
+            if (standalone.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text(
+                'Без наследования (${standalone.length})',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: standalone
+                    .map((node) => _ClassChip(node: node))
+                    .toList(),
+              ),
+            ],
           ],
         ],
       ),
@@ -257,97 +342,96 @@ class _HierarchyCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: Colors.white12),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ListTile(
-            onTap: () => _openClassInVSCode(context, group.root),
-            leading: Icon(
-              group.root.isAbstract ? Icons.account_tree : Icons.folder_open,
-              color: group.root.isAbstract
-                  ? Colors.orange
-                  : Colors.purpleAccent,
-            ),
-            title: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    group.root.name,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-                if (group.root.isAbstract) ...[
-                  const SizedBox(width: 8),
-                  const _TypeBadge(text: 'abstract', color: Colors.orange),
-                ],
-              ],
-            ),
-            subtitle: Text(
-              'Потомков: ${group.descendantsCount} · ${group.root.language} '
-              '· строка ${group.root.line}',
-              style: const TextStyle(color: Colors.white54, fontSize: 12),
-            ),
-            trailing: IconButton(
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(
-                Icons.open_in_new,
-                size: 16,
-                color: Colors.white38,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ListTile(
+              onTap: () => _openClassInVSCode(context, group.root),
+              leading: Icon(
+                group.root.isAbstract ? Icons.account_tree : Icons.folder_open,
+                color: group.root.isAbstract
+                    ? Colors.orange
+                    : Colors.purpleAccent,
               ),
-              onPressed: () => _openClassInVSCode(context, group.root),
-            ),
-          ),
-          const Divider(color: Colors.white12, height: 1),
-          ...group.items.skip(1).map((item) {
-            final node = item.node;
-            return InkWell(
-              onTap: () => _openClassInVSCode(context, node),
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: 20.0 + item.depth * 18,
-                  right: 8,
-                  top: 4,
-                  bottom: 4,
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.subdirectory_arrow_right,
-                      size: 14,
-                      color: Colors.white38,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        node.name,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Colors.white70,
-                          fontSize: 13,
-                        ),
+              title: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      group.root.name,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                    if (node.isAbstract) ...[
-                      const SizedBox(width: 6),
-                      const _TypeBadge(text: 'abstract', color: Colors.orange),
-                    ],
+                  ),
+                  if (group.root.isAbstract) ...[
                     const SizedBox(width: 8),
-                    const Icon(
-                      Icons.open_in_new,
-                      size: 13,
-                      color: Colors.white38,
-                    ),
+                    const _TypeBadge(text: 'abstract', color: Colors.orange),
                   ],
-                ),
+                ],
               ),
-            );
-          }),
-          const SizedBox(height: 8),
-        ],
+              subtitle: Text(
+                'Потомков: ${group.descendantsCount} · ${group.root.language} '
+                '· строка ${group.root.line}',
+                style: const TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+              trailing: IconButton(
+                tooltip: 'Открыть в VS Code',
+                visualDensity: VisualDensity.compact,
+                icon: const _VsCodeIcon(size: 16),
+                onPressed: () => _openClassInVSCode(context, group.root),
+              ),
+            ),
+            const Divider(color: Colors.white12, height: 1),
+            ...group.items.skip(1).map((item) {
+              final node = item.node;
+              return InkWell(
+                onTap: () => _openClassInVSCode(context, node),
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    left: 20.0 + item.depth * 18,
+                    right: 8,
+                    top: 4,
+                    bottom: 4,
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.subdirectory_arrow_right,
+                        size: 14,
+                        color: Colors.white38,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          node.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      if (node.isAbstract) ...[
+                        const SizedBox(width: 6),
+                        const _TypeBadge(
+                          text: 'abstract',
+                          color: Colors.orange,
+                        ),
+                      ],
+                      const SizedBox(width: 8),
+                      const _VsCodeIcon(size: 13),
+                    ],
+                  ),
+                ),
+              );
+            }),
+            const SizedBox(height: 8),
+          ],
+        ),
       ),
     );
   }
@@ -386,11 +470,32 @@ class _ClassChip extends StatelessWidget {
                 style: const TextStyle(color: Colors.white70, fontSize: 12),
               ),
               const SizedBox(width: 6),
-              const Icon(Icons.open_in_new, size: 11, color: Colors.white38),
+              const _VsCodeIcon(size: 11),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+// Логотип VS Code вместо стандартной иконки ссылки.
+class _VsCodeIcon extends StatelessWidget {
+  final double size;
+
+  const _VsCodeIcon({this.size = 14});
+
+  @override
+  Widget build(BuildContext context) {
+    return Image.asset(
+      'assets/icons/vscode.png',
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      // Обесцвеченный логотип, чтобы не перетягивать внимание с текста.
+      color: Colors.white38,
+      colorBlendMode: BlendMode.srcIn,
+      filterQuality: FilterQuality.high,
     );
   }
 }
@@ -729,6 +834,278 @@ class _AnomalyTile extends StatelessWidget {
   }
 }
 
+// ==================== ВКЛАДКА "ИТОГ ОТ ИИ" ====================
+class AiSummaryView extends StatefulWidget {
+  final ProjectLoaded state;
+  final String projectName;
+
+  const AiSummaryView({
+    super.key,
+    required this.state,
+    required this.projectName,
+  });
+
+  @override
+  State<AiSummaryView> createState() => _AiSummaryViewState();
+}
+
+class _AiSummaryViewState extends State<AiSummaryView> {
+  late final TextEditingController _endpointController;
+  late final TextEditingController _modelController;
+
+  @override
+  void initState() {
+    super.initState();
+    _endpointController = TextEditingController(
+      text: widget.state.aiConfig.endpoint,
+    );
+    _modelController = TextEditingController(text: widget.state.aiConfig.model);
+  }
+
+  @override
+  void dispose() {
+    _endpointController.dispose();
+    _modelController.dispose();
+    super.dispose();
+  }
+
+  void _generate() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    context.read<ProjectBloc>().add(
+      GenerateAiSummary(
+        config: AiConfig(
+          endpoint: _endpointController.text.trim(),
+          model: _modelController.text.trim(),
+        ),
+        projectName: widget.projectName,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    final loading = state.aiLoading;
+
+    return Container(
+      color: const Color(0xFF1E1E1E),
+      child: ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          const _ViewHeader(
+            icon: Icons.smart_toy,
+            title: 'Итог от локальной ИИ',
+            subtitle:
+                'Подключите свою модель (Ollama, LM Studio или llama.cpp) — '
+                'она напишет итоговое резюме анализа проекта',
+          ),
+          const SizedBox(height: 16),
+
+          // ---------- Настройки подключения ----------
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFF252526),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Настройки подключения',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _endpointController,
+                  enabled: !loading,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: _aiInputDecoration(
+                    label: 'URL endpoint',
+                    hint: 'http://localhost:11434/v1/chat/completions',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _modelController,
+                  enabled: !loading,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  onSubmitted: (_) {
+                    if (!loading) _generate();
+                  },
+                  decoration: _aiInputDecoration(
+                    label: 'Модель',
+                    hint: 'llama3.2',
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: loading ? null : _generate,
+                    child: loading
+                        ? const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                              SizedBox(width: 8),
+                              Text('ИИ думает…'),
+                            ],
+                          )
+                        : Text(
+                            state.aiSummary.isEmpty
+                                ? 'Сгенерировать итог'
+                                : 'Сгенерировать заново',
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // ---------- Подсказка (только до первой генерации) ----------
+          if (state.aiHintVisible)
+            const _InfoBox(
+              text:
+                  'Быстрый старт с Ollama:\n'
+                  '1. Установите Ollama и выполните в терминале: ollama serve\n'
+                  '2. Скачайте модель: ollama pull llama3.2\n'
+                  '3. URL: http://localhost:11434/v1/chat/completions\n'
+                  '4. Модель: llama3.2\n\n'
+                  'LM Studio: включите Local Server (порт 1234), URL '
+                  'http://localhost:1234/v1/chat/completions.\n'
+                  'llama.cpp: запустите server, URL '
+                  'http://localhost:8080/v1/chat/completions.\n\n'
+                  'Запросы идут только на localhost — данные проекта никуда '
+                  'не отправляются.',
+            ),
+
+          // ---------- Ошибка ----------
+          if (state.aiError != null) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.redAccent.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: Colors.redAccent.withValues(alpha: 0.4),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    Icons.error_outline,
+                    color: Colors.redAccent,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: SelectableText(
+                      state.aiError!,
+                      style: const TextStyle(
+                        color: Colors.redAccent,
+                        fontSize: 13,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 16),
+
+          // ---------- Результат ----------
+          if (state.aiSummary.trim().isNotEmpty)
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFF252526),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Резюме анализа',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SelectableText(
+                    state.aiSummary,
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 13,
+                      height: 1.6,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Итог также добавляется в экспортируемый текстовый отчёт.',
+                    style: TextStyle(color: Colors.white38, fontSize: 11),
+                  ),
+                ],
+              ),
+            )
+          else if (!loading)
+            const _EmptyView(
+              imageAsset: 'assets/icons/ollama.png',
+              imageSize: 72,
+              text:
+                  'Итог ещё не сгенерирован.\n'
+                  'Проверьте настройки и нажмите «Сгенерировать итог».',
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+InputDecoration _aiInputDecoration({
+  required String label,
+  required String hint,
+}) {
+  return InputDecoration(
+    labelText: label,
+    labelStyle: const TextStyle(color: Colors.white54, fontSize: 13),
+    hintText: hint,
+    hintStyle: const TextStyle(color: Colors.white30, fontSize: 12),
+    filled: true,
+    fillColor: const Color(0xFF1E1E1E),
+    isDense: true,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(8),
+      borderSide: const BorderSide(color: Colors.white12),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(8),
+      borderSide: const BorderSide(color: Colors.purpleAccent),
+    ),
+    disabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(8),
+      borderSide: const BorderSide(color: Colors.white12),
+    ),
+  );
+}
+
 // ==================== ОБЩИЕ ЭЛЕМЕНТЫ ====================
 class _ViewHeader extends StatelessWidget {
   final IconData icon;
@@ -806,10 +1183,17 @@ class _InfoBox extends StatelessWidget {
 }
 
 class _EmptyView extends StatelessWidget {
-  final IconData icon;
+  final IconData? icon;
+  final String? imageAsset;
+  final double imageSize;
   final String text;
 
-  const _EmptyView({required this.icon, required this.text});
+  const _EmptyView({
+    this.icon,
+    this.imageAsset,
+    this.imageSize = 64,
+    required this.text,
+  }) : assert(icon != null || imageAsset != null, 'Нужна иконка или картинка');
 
   @override
   Widget build(BuildContext context) {
@@ -819,7 +1203,17 @@ class _EmptyView extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 48, color: Colors.white24),
+            if (imageAsset == null)
+              Icon(icon, size: 48, color: Colors.white24)
+            else
+              Image.asset(
+                imageAsset!,
+                width: imageSize,
+                height: imageSize,
+                fit: BoxFit.contain,
+                color: Colors.white54,
+                colorBlendMode: BlendMode.srcIn,
+              ),
             const SizedBox(height: 12),
             Text(
               text,

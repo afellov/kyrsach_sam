@@ -2,11 +2,14 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/ai_config.dart';
 import '../models/recent_project.dart';
 
 class StorageService {
   static const _key = 'recent_projects';
   static const _ignoredPrefix = 'ignored_anomalies:';
+  static const _aiEndpointKey = 'ai_endpoint';
+  static const _aiModelKey = 'ai_model';
 
   // Получить список ранее открытых
   Future<List<RecentProject>> getRecentProjects() async {
@@ -72,5 +75,21 @@ class StorageService {
     final prefs = await SharedPreferences.getInstance();
     final jsonString = jsonEncode(ids.toList());
     await prefs.setString('$_ignoredPrefix$projectPath', jsonString);
+  }
+
+  // ==================== НАСТРОЙКИ ЛОКАЛЬНОЙ ИИ ====================
+
+  Future<AiConfig> getAiConfig() async {
+    final prefs = await SharedPreferences.getInstance();
+    return AiConfig(
+      endpoint: prefs.getString(_aiEndpointKey) ?? AiConfig.defaults.endpoint,
+      model: prefs.getString(_aiModelKey) ?? AiConfig.defaults.model,
+    );
+  }
+
+  Future<void> saveAiConfig(AiConfig config) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_aiEndpointKey, config.endpoint.trim());
+    await prefs.setString(_aiModelKey, config.model.trim());
   }
 }

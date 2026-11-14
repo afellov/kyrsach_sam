@@ -36,378 +36,413 @@ class _AnalysisPageState extends State<AnalysisPage> {
     return BlocProvider(
       create: (context) =>
           ProjectBloc()..add(AnalyzeProject(widget.projectPath)),
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text('Анализ: ${widget.projectName}'),
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back),
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-          actions: [
-            BlocBuilder<ProjectBloc, ProjectState>(
-              builder: (context, state) {
-                final loaded = state is ProjectLoaded ? state : null;
-                return Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: TextButton.icon(
-                    onPressed: loaded == null
-                        ? null
-                        : () => _exportReport(loaded),
-                    icon: const Icon(Icons.download, size: 18),
-                    label: const Text('Экспорт'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      disabledForegroundColor: Colors.white38,
-                    ),
-                  ),
-                );
-              },
+      // Правая панель нужна только на графе: на остальных вкладках
+      // автоматически сворачиваем её, а на графе — показываем.
+      child: BlocListener<ProjectBloc, ProjectState>(
+        listenWhen: (previous, current) {
+          if (current is! ProjectLoaded) return false;
+          return previous is! ProjectLoaded ||
+              previous.section != current.section;
+        },
+        listener: (context, state) {
+          final loaded = state as ProjectLoaded;
+          final shouldShow = loaded.section == AnalysisSection.graph;
+          if (_isRightPanelVisible != shouldShow) {
+            setState(() => _isRightPanelVisible = shouldShow);
+          }
+        },
+        child: Scaffold(
+          appBar: AppBar(
+            title: Text('Анализ: ${widget.projectName}'),
+            leading: IconButton(
+              icon: const Icon(Icons.arrow_back),
+              onPressed: () => Navigator.of(context).pop(),
             ),
-          ],
-        ),
-        body: Row(
-          children: [
-            // ================= ЛЕВАЯ ПАНЕЛЬ =================
-            if (_isLeftPanelVisible)
-              Container(
-                width: _leftPanelWidth,
-                color: const Color(0xFF252526),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Padding(
-                            padding: EdgeInsets.only(
-                              left: 16.0,
-                              top: 16.0,
-                              bottom: 8.0,
-                            ),
-                            child: Text(
-                              'Навигация',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          const Divider(color: Colors.white12, height: 1),
-                          Expanded(
-                            child: BlocBuilder<ProjectBloc, ProjectState>(
-                              builder: (context, state) {
-                                if (state is! ProjectLoaded) {
-                                  return const Center(
-                                    child: CircularProgressIndicator(),
-                                  );
-                                }
-
-                                // Безопасно достаем статистику
-                                final files = state.filesCount;
-                                final classes = state.nodes.length;
-                                final relationsCount = state.relations.length;
-                                final anomaliesCount =
-                                    state.anomalyNodeIds.length;
-                                final health = state.healthScore;
-
-                                // Цвет здоровья
-                                Color healthColor = Colors.green;
-                                if (health < 80) healthColor = Colors.orange;
-                                if (health < 50) healthColor = Colors.red;
-
-                                return ListView(
-                                  padding: const EdgeInsets.only(top: 8),
-                                  children: [
-                                    _navTile(
-                                      context: context,
-                                      current: state.section,
-                                      target: AnalysisSection.graph,
-                                      icon: Icons.hub,
-                                      title: 'Граф связей',
-                                    ),
-                                    _navTile(
-                                      context: context,
-                                      current: state.section,
-                                      target: AnalysisSection.structure,
-                                      icon: Icons.account_tree,
-                                      title: 'Структура классов',
-                                    ),
-                                    _navTile(
-                                      context: context,
-                                      current: state.section,
-                                      target: AnalysisSection.files,
-                                      icon: Icons.file_present,
-                                      title: 'Файлы ($files)',
-                                    ),
-                                    _navTile(
-                                      context: context,
-                                      current: state.section,
-                                      target: AnalysisSection.health,
-                                      icon: Icons.favorite,
-                                      title: 'Здоровье: $health/100',
-                                      iconColor: healthColor,
-                                      titleColor: healthColor,
-                                    ),
-                                    _navTile(
-                                      context: context,
-                                      current: state.section,
-                                      target: AnalysisSection.anomalies,
-                                      icon: Icons.warning,
-                                      title: 'Аномалии ($anomaliesCount)',
-                                      iconColor: anomaliesCount > 0
-                                          ? Colors.redAccent
-                                          : Colors.white54,
-                                    ),
-                                    ListTile(
-                                      dense: true,
-                                      leading: const Icon(
-                                        Icons.link,
-                                        color: Colors.white38,
-                                        size: 20,
-                                      ),
-                                      title: Text(
-                                        'Связи ($relationsCount)',
-                                        style: const TextStyle(
-                                          color: Colors.white38,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ),
-                                    ListTile(
-                                      dense: true,
-                                      leading: const Icon(
-                                        Icons.class_,
-                                        color: Colors.white38,
-                                        size: 20,
-                                      ),
-                                      title: Text(
-                                        'Классы ($classes)',
-                                        style: const TextStyle(
-                                          color: Colors.white38,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ),
-                                    const Divider(
-                                      color: Colors.white12,
-                                      height: 24,
-                                    ),
-                                    SwitchListTile(
-                                      value: state.hideIsolated,
-                                      onChanged: (_) => context
-                                          .read<ProjectBloc>()
-                                          .add(ToggleHideIsolated()),
-                                      title: const Text(
-                                        'Скрывать изолированные',
-                                        style: TextStyle(
-                                          color: Colors.white70,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                      subtitle: Text(
-                                        '${state.isolatedNodeIds.length} без связей',
-                                        style: const TextStyle(
-                                          color: Colors.white38,
-                                          fontSize: 11,
-                                        ),
-                                      ),
-                                      secondary: const Icon(
-                                        Icons.visibility_off,
-                                        color: Colors.white54,
-                                        size: 20,
-                                      ),
-                                      dense: true,
-                                      contentPadding:
-                                          const EdgeInsets.symmetric(
-                                            horizontal: 16,
-                                          ),
-                                    ),
-                                  ],
-                                );
-                              },
-                            ),
-                          ),
-                        ],
+            actions: [
+              BlocBuilder<ProjectBloc, ProjectState>(
+                builder: (context, state) {
+                  final loaded = state is ProjectLoaded ? state : null;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: TextButton.icon(
+                      onPressed: loaded == null
+                          ? null
+                          : () => _exportReport(loaded),
+                      icon: const Icon(Icons.download, size: 18),
+                      label: const Text('Экспорт'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        disabledForegroundColor: Colors.white38,
                       ),
                     ),
-                    _PanelHandle(
-                      isLeft: true,
-                      isVisible: true,
-                      onTap: () => setState(() => _isLeftPanelVisible = false),
-                    ),
-                  ],
-                ),
-              )
-            else
-              _PanelHandle(
-                isLeft: true,
-                isVisible: false,
-                onTap: () => setState(() => _isLeftPanelVisible = true),
+                  );
+                },
               ),
+            ],
+          ),
+          body: Row(
+            children: [
+              // ================= ЛЕВАЯ ПАНЕЛЬ =================
+              if (_isLeftPanelVisible)
+                Container(
+                  width: _leftPanelWidth,
+                  color: const Color(0xFF252526),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Padding(
+                              padding: EdgeInsets.only(
+                                left: 16.0,
+                                top: 16.0,
+                                bottom: 8.0,
+                              ),
+                              child: Text(
+                                'Навигация',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            const Divider(color: Colors.white12, height: 1),
+                            Expanded(
+                              child: BlocBuilder<ProjectBloc, ProjectState>(
+                                builder: (context, state) {
+                                  if (state is! ProjectLoaded) {
+                                    return const Center(
+                                      child: CircularProgressIndicator(),
+                                    );
+                                  }
 
-            // ================= ЦЕНТР (ГРАФ) =================
-            Expanded(
-              child: BlocBuilder<ProjectBloc, ProjectState>(
-                builder: (context, state) {
-                  if (state is ProjectLoading) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  if (state is ProjectLoaded) {
-                    // Переключение центральной панели по выбранному разделу
-                    switch (state.section) {
-                      case AnalysisSection.structure:
-                        return StructureView(state: state);
-                      case AnalysisSection.files:
-                        return FilesView(state: state);
-                      case AnalysisSection.health:
-                        return HealthView(state: state);
-                      case AnalysisSection.anomalies:
-                        return AnomaliesView(
-                          state: state,
-                          onNodeTap: (node) {
-                            // Выбираем класс и возвращаемся к графу
-                            context.read<ProjectBloc>()
-                              ..add(SelectNode(node))
-                              ..add(const SelectSection(AnalysisSection.graph));
-                          },
-                          onToggleIgnore: (node) {
-                            context.read<ProjectBloc>().add(
-                              ToggleAnomalyIgnored(node),
-                            );
-                          },
-                        );
-                      case AnalysisSection.graph:
-                        break;
+                                  // Безопасно достаем статистику
+                                  final files = state.filesCount;
+                                  final classes = state.nodes.length;
+                                  final relationsCount = state.relations.length;
+                                  final anomaliesCount =
+                                      state.anomalyNodeIds.length;
+                                  final health = state.healthScore;
+
+                                  // Цвет здоровья
+                                  Color healthColor = Colors.green;
+                                  if (health < 80) healthColor = Colors.orange;
+                                  if (health < 50) healthColor = Colors.red;
+
+                                  return ListView(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    children: [
+                                      _navTile(
+                                        context: context,
+                                        current: state.section,
+                                        target: AnalysisSection.graph,
+                                        icon: Icons.hub,
+                                        title: 'Граф связей',
+                                      ),
+                                      _navTile(
+                                        context: context,
+                                        current: state.section,
+                                        target: AnalysisSection.structure,
+                                        icon: Icons.account_tree,
+                                        title: 'Структура классов',
+                                      ),
+                                      _navTile(
+                                        context: context,
+                                        current: state.section,
+                                        target: AnalysisSection.files,
+                                        icon: Icons.file_present,
+                                        title: 'Файлы ($files)',
+                                      ),
+                                      _navTile(
+                                        context: context,
+                                        current: state.section,
+                                        target: AnalysisSection.health,
+                                        icon: Icons.favorite,
+                                        title: 'Здоровье: $health/100',
+                                        iconColor: healthColor,
+                                        titleColor: healthColor,
+                                      ),
+                                      _navTile(
+                                        context: context,
+                                        current: state.section,
+                                        target: AnalysisSection.anomalies,
+                                        icon: Icons.warning,
+                                        title: 'Аномалии ($anomaliesCount)',
+                                        iconColor: anomaliesCount > 0
+                                            ? Colors.redAccent
+                                            : Colors.white54,
+                                      ),
+                                      _navTile(
+                                        context: context,
+                                        current: state.section,
+                                        target: AnalysisSection.ai,
+                                        icon: Icons.smart_toy,
+                                        title: state.aiLoading
+                                            ? 'Итог от ИИ…'
+                                            : 'Итог от ИИ',
+                                        iconColor: Colors.purpleAccent,
+                                      ),
+                                      ListTile(
+                                        dense: true,
+                                        leading: const Icon(
+                                          Icons.link,
+                                          color: Colors.white38,
+                                          size: 20,
+                                        ),
+                                        title: Text(
+                                          'Связи ($relationsCount)',
+                                          style: const TextStyle(
+                                            color: Colors.white38,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ),
+                                      ListTile(
+                                        dense: true,
+                                        leading: const Icon(
+                                          Icons.class_,
+                                          color: Colors.white38,
+                                          size: 20,
+                                        ),
+                                        title: Text(
+                                          'Классы ($classes)',
+                                          style: const TextStyle(
+                                            color: Colors.white38,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ),
+                                      const Divider(
+                                        color: Colors.white12,
+                                        height: 24,
+                                      ),
+                                      SwitchListTile(
+                                        value: state.hideIsolated,
+                                        onChanged: (_) => context
+                                            .read<ProjectBloc>()
+                                            .add(ToggleHideIsolated()),
+                                        title: const Text(
+                                          'Скрывать изолированные',
+                                          style: TextStyle(
+                                            color: Colors.white70,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                        subtitle: Text(
+                                          '${state.isolatedNodeIds.length} без связей',
+                                          style: const TextStyle(
+                                            color: Colors.white38,
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                        secondary: const Icon(
+                                          Icons.visibility_off,
+                                          color: Colors.white54,
+                                          size: 20,
+                                        ),
+                                        dense: true,
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                              horizontal: 16,
+                                            ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      _PanelHandle(
+                        isLeft: true,
+                        isVisible: true,
+                        onTap: () =>
+                            setState(() => _isLeftPanelVisible = false),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                _PanelHandle(
+                  isLeft: true,
+                  isVisible: false,
+                  onTap: () => setState(() => _isLeftPanelVisible = true),
+                ),
+
+              // ================= ЦЕНТР (ГРАФ) =================
+              Expanded(
+                child: BlocBuilder<ProjectBloc, ProjectState>(
+                  builder: (context, state) {
+                    if (state is ProjectLoading) {
+                      return const Center(child: CircularProgressIndicator());
                     }
+                    if (state is ProjectLoaded) {
+                      // Переключение центральной панели по выбранному разделу
+                      switch (state.section) {
+                        case AnalysisSection.structure:
+                          return StructureView(state: state);
+                        case AnalysisSection.files:
+                          return FilesView(state: state);
+                        case AnalysisSection.health:
+                          return HealthView(state: state);
+                        case AnalysisSection.anomalies:
+                          return AnomaliesView(
+                            state: state,
+                            onNodeTap: (node) {
+                              // Выбираем класс и возвращаемся к графу
+                              context.read<ProjectBloc>()
+                                ..add(SelectNode(node))
+                                ..add(
+                                  const SelectSection(AnalysisSection.graph),
+                                );
+                            },
+                            onToggleIgnore: (node) {
+                              context.read<ProjectBloc>().add(
+                                ToggleAnomalyIgnored(node),
+                              );
+                            },
+                          );
+                        case AnalysisSection.ai:
+                          return AiSummaryView(
+                            state: state,
+                            projectName: widget.projectName,
+                          );
+                        case AnalysisSection.graph:
+                          break;
+                      }
 
-                    // Ограничение количества узлов выполняет сам граф:
-                    // он показывает секции по типам и сообщает, сколько
-                    // классов скрыто, вместо пустого экрана.
+                      // Ограничение количества узлов выполняет сам граф:
+                      // он показывает секции по типам и сообщает, сколько
+                      // классов скрыто, вместо пустого экрана.
 
-                    if (state.graphNodes.isEmpty) {
-                      return Center(
-                        child: Text(
-                          state.hideIsolated
-                              ? 'Все классы скрыты фильтром '
-                                    '«Скрывать изолированные»'
-                              : 'В проекте не найдено классов',
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 18,
+                      if (state.graphNodes.isEmpty) {
+                        return Center(
+                          child: Text(
+                            state.hideIsolated
+                                ? 'Все классы скрыты фильтром '
+                                      '«Скрывать изолированные»'
+                                : 'В проекте не найдено классов',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 18,
+                            ),
                           ),
+                        );
+                      }
+
+                      return GraphViewWidget(
+                        nodes: state.graphNodes,
+                        relations: state.relations,
+                        anomalyNodeIds: state.anomalyNodeIds,
+                        ignoredAnomalyIds: state.ignoredAnomalyIds,
+                        selectedNodeId: state.selectedNode?.id,
+                        onNodeTap: (node) {
+                          context.read<ProjectBloc>().add(SelectNode(node));
+                        },
+                      );
+                    }
+                    if (state is ProjectError) {
+                      return Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              Icons.error_outline,
+                              color: Colors.red,
+                              size: 48,
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              'Ошибка: ${state.message}',
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ],
                         ),
                       );
                     }
-
-                    return GraphViewWidget(
-                      nodes: state.graphNodes,
-                      relations: state.relations,
-                      anomalyNodeIds: state.anomalyNodeIds,
-                      ignoredAnomalyIds: state.ignoredAnomalyIds,
-                      selectedNodeId: state.selectedNode?.id,
-                      onNodeTap: (node) {
-                        context.read<ProjectBloc>().add(SelectNode(node));
-                      },
-                    );
-                  }
-                  if (state is ProjectError) {
-                    return Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(
-                            Icons.error_outline,
-                            color: Colors.red,
-                            size: 48,
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            'Ошибка: ${state.message}',
-                            style: const TextStyle(color: Colors.white),
-                          ),
-                        ],
-                      ),
-                    );
-                  }
-                  return const Center(child: CircularProgressIndicator());
-                },
+                    return const Center(child: CircularProgressIndicator());
+                  },
+                ),
               ),
-            ),
 
-            // ================= ПРАВАЯ ПАНЕЛЬ =================
-            if (_isRightPanelVisible)
-              Container(
-                width: _rightPanelWidth,
-                color: const Color(0xFF252526),
-                child: Row(
-                  children: [
-                    _PanelHandle(
-                      isLeft: false,
-                      isVisible: true,
-                      onTap: () => setState(() => _isRightPanelVisible = false),
-                    ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Padding(
-                            padding: EdgeInsets.only(
-                              left: 16.0,
-                              top: 16.0,
-                              bottom: 8.0,
-                            ),
-                            child: Text(
-                              'Информация',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
+              // ================= ПРАВАЯ ПАНЕЛЬ =================
+              if (_isRightPanelVisible)
+                Container(
+                  width: _rightPanelWidth,
+                  color: const Color(0xFF252526),
+                  child: Row(
+                    children: [
+                      _PanelHandle(
+                        isLeft: false,
+                        isVisible: true,
+                        onTap: () =>
+                            setState(() => _isRightPanelVisible = false),
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Padding(
+                              padding: EdgeInsets.only(
+                                left: 16.0,
+                                top: 16.0,
+                                bottom: 8.0,
+                              ),
+                              child: Text(
+                                'Информация',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
-                          ),
-                          const Divider(color: Colors.white12, height: 1),
-                          Expanded(
-                            child: BlocBuilder<ProjectBloc, ProjectState>(
-                              builder: (context, state) {
-                                if (state is! ProjectLoaded) {
-                                  return const SizedBox();
-                                }
+                            const Divider(color: Colors.white12, height: 1),
+                            Expanded(
+                              child: BlocBuilder<ProjectBloc, ProjectState>(
+                                builder: (context, state) {
+                                  if (state is! ProjectLoaded) {
+                                    return const SizedBox();
+                                  }
 
-                                final selectedNode = state.selectedNode;
+                                  final selectedNode = state.selectedNode;
 
-                                if (selectedNode == null) {
-                                  return const Padding(
-                                    padding: EdgeInsets.all(16.0),
-                                    child: Text(
-                                      'Нажмите на класс на графе, чтобы увидеть детали.',
-                                      style: TextStyle(color: Colors.white54),
-                                    ),
+                                  if (selectedNode == null) {
+                                    return const Padding(
+                                      padding: EdgeInsets.all(16.0),
+                                      child: Text(
+                                        'Нажмите на класс на графе, чтобы увидеть детали.',
+                                        style: TextStyle(color: Colors.white54),
+                                      ),
+                                    );
+                                  }
+
+                                  return _buildNodeDetails(
+                                    context,
+                                    state,
+                                    selectedNode,
                                   );
-                                }
-
-                                return _buildNodeDetails(
-                                  context,
-                                  state,
-                                  selectedNode,
-                                );
-                              },
+                                },
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
+                )
+              else
+                _PanelHandle(
+                  isLeft: false,
+                  isVisible: false,
+                  onTap: () => setState(() => _isRightPanelVisible = true),
                 ),
-              )
-            else
-              _PanelHandle(
-                isLeft: false,
-                isVisible: false,
-                onTap: () => setState(() => _isRightPanelVisible = true),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -602,43 +637,6 @@ class _AnalysisPageState extends State<AnalysisPage> {
             ),
             const SizedBox(height: 16),
           ],
-
-          const Divider(color: Colors.white12, height: 32),
-
-          // ================= ИИ-ПОМОЩНИК =================
-          const Row(
-            children: [
-              Icon(Icons.smart_toy, color: Colors.purpleAccent, size: 18),
-              SizedBox(width: 8),
-              Text(
-                'ИИ-помощник',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.purpleAccent.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: Colors.purpleAccent.withValues(alpha: 0.4),
-              ),
-            ),
-            child: Text(
-              state.aiAdviceFor(node),
-              style: const TextStyle(
-                color: Colors.white70,
-                fontSize: 13,
-                height: 1.45,
-              ),
-            ),
-          ),
 
           const Divider(color: Colors.white12, height: 32),
 

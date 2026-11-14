@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:code_graph/blocs/project_bloc.dart';
+import 'package:code_graph/models/ai_config.dart';
 import 'package:code_graph/services/storage_service.dart';
 
 void main() {
@@ -135,5 +136,51 @@ class ChildC(Parent):
     expect(reopened.ignoredAnomalyIds, contains(reopenedBase.id));
     expect(reopened.anomalyNodeIds, isEmpty);
     expect(reopened.healthScore, 100);
+  });
+
+  test('подсказка ИИ скрывается после первой генерации', () async {
+    SharedPreferences.setMockInitialValues({});
+
+    final tempDir = await Directory.systemTemp.createTemp('code_graph_ai_');
+    addTearDown(() => tempDir.delete(recursive: true));
+    await File('${tempDir.path}/models.py').writeAsString('''
+class A:
+    pass
+
+class B:
+    a: A
+''');
+
+    final bloc = ProjectBloc(storage: StorageService());
+    addTearDown(bloc.close);
+
+    final loadedFuture = bloc.stream.firstWhere(
+      (state) => state is ProjectLoaded || state is ProjectError,
+    );
+    bloc.add(AnalyzeProject(tempDir.path));
+    final loaded = await loadedFuture.timeout(const Duration(seconds: 15));
+
+    expect(loaded, isA<ProjectLoaded>());
+    // При открытии проекта подсказка видна.
+    expect((loaded as ProjectLoaded).aiHintVisible, isTrue);
+    expect(loaded.aiSummary, isEmpty);
+
+    final hiddenFuture = bloc.stream.firstWhere(
+      (state) => state is ProjectLoaded && !state.aiHintVisible,
+    );
+    // Пустые настройки: запрос не уходит, но подсказка уже скрыта.
+    bloc.add(
+      const GenerateAiSummary(
+        config: AiConfig(endpoint: '', model: ''),
+        projectName: 'demo',
+      ),
+    );
+    final hidden = await hiddenFuture.timeout(const Duration(seconds: 15));
+
+    expect(hidden, isA<ProjectLoaded>());
+    final state = hidden as ProjectLoaded;
+    expect(state.aiHintVisible, isFalse);
+    expect(state.aiSummary, isEmpty);
+    expect(state.aiError, isNotNull);
   });
 }

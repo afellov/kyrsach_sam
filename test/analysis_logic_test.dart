@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:code_graph/blocs/project_bloc.dart';
+import 'package:code_graph/models/ai_config.dart';
 import 'package:code_graph/models/class_node.dart';
 import 'package:code_graph/models/class_relation.dart';
 import 'package:code_graph/models/recent_project.dart';
@@ -68,6 +69,41 @@ void main() {
     // Поиск идёт только по имени файла, а не по пути.
     final byPath = state.copyWith(filesQuery: 'project');
     expect(byPath.filteredClassesByFile, isEmpty);
+  });
+
+  test('поиск по названию класса в структуре', () {
+    expect(state.structureMatches.length, 4);
+    expect(state.filteredHierarchyGroups.length, 1);
+
+    final byName = state.copyWith(structureQuery: 'b');
+    expect(byName.structureMatches.map((n) => n.name), ['B']);
+    // Найденный класс показывается вместе с предком.
+    expect(byName.filteredHierarchyGroups.length, 1);
+    expect(byName.filteredHierarchyGroups.first.items.map((i) => i.node.name), [
+      'A',
+      'B',
+    ]);
+    expect(byName.filteredStandaloneClasses, isEmpty);
+
+    final onlyStandalone = state.copyWith(structureQuery: 'd');
+    expect(onlyStandalone.filteredHierarchyGroups, isEmpty);
+    expect(onlyStandalone.filteredStandaloneClasses.map((n) => n.name), ['D']);
+
+    final none = state.copyWith(structureQuery: 'zzz');
+    expect(none.structureMatches, isEmpty);
+    expect(none.filteredHierarchyGroups, isEmpty);
+    expect(none.filteredStandaloneClasses, isEmpty);
+
+    // Регистр не важен.
+    expect(
+      state.copyWith(structureQuery: 'c').structureMatches.map((n) => n.name),
+      ['C'],
+    );
+    // Пустой запрос возвращает полное дерево.
+    expect(
+      state.copyWith(structureQuery: '   ').filteredHierarchyGroups.length,
+      1,
+    );
   });
 
   test('фильтр изолированных классов', () {
@@ -155,5 +191,68 @@ void main() {
 
     await storage.saveIgnoredAnomalies('/project/one', {'b'});
     expect(await storage.getIgnoredAnomalies('/project/one'), {'b'});
+  });
+
+  test('настройки локальной ИИ: значения по умолчанию и проверка', () {
+    const defaults = AiConfig.defaults;
+    expect(defaults.endpoint, contains('/v1/chat/completions'));
+    expect(defaults.model, 'llama3.2');
+    expect(defaults.isConfigured, isTrue);
+
+    expect(
+      const AiConfig(endpoint: '  ', model: 'llama3.2').isConfigured,
+      isFalse,
+    );
+    expect(
+      const AiConfig(endpoint: 'http://x', model: '').isConfigured,
+      isFalse,
+    );
+
+    final changed = defaults.copyWith(model: 'qwen2.5');
+    expect(changed.model, 'qwen2.5');
+    expect(changed.endpoint, defaults.endpoint);
+  });
+
+  test('настройки локальной ИИ сохраняются и загружаются', () async {
+    SharedPreferences.setMockInitialValues({});
+    final storage = StorageService();
+
+    // Без сохранения возвращаются значения по умолчанию.
+    final initial = await storage.getAiConfig();
+    expect(initial.endpoint, AiConfig.defaults.endpoint);
+    expect(initial.model, AiConfig.defaults.model);
+
+    await storage.saveAiConfig(
+      const AiConfig(
+        endpoint: 'http://localhost:1234/v1/chat/completions',
+        model: 'qwen2.5',
+      ),
+    );
+
+    final loaded = await storage.getAiConfig();
+    expect(loaded.endpoint, 'http://localhost:1234/v1/chat/completions');
+    expect(loaded.model, 'qwen2.5');
+  });
+
+  test('промпт для локальной ИИ содержит факты анализа', () {
+    final prompt = state.buildAiPrompt('Demo');
+
+    expect(prompt, contains('Проект: Demo'));
+    expect(prompt, contains('Файлов: 2'));
+    expect(prompt, contains('классов: 4'));
+    expect(prompt, contains('Оценка здоровья: 88/100'));
+    expect(prompt, contains('Аномалии:'));
+    expect(prompt, contains('5–8 предложений'));
+  });
+
+  test('итог ИИ попадает в текстовый отчёт', () {
+    final withAi = state.copyWith(aiSummary: 'Архитектура в целом здорова.');
+    final report = withAi.buildTextReport('Demo');
+
+    expect(report, contains('ИТОГ ОТ ЛОКАЛЬНОЙ ИИ'));
+    expect(report, contains('Архитектура в целом здорова.'));
+
+    // Без итога блок не добавляется.
+    expect(state.buildTextReport('Demo'), isNot(contains('ЛОКАЛЬНОЙ ИИ')));
   });
 }
