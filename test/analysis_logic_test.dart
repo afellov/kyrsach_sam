@@ -234,6 +234,11 @@ void main() {
     expect(loaded.model, 'qwen2.5');
   });
 
+  test('повреждённая история проектов не ломает загрузку', () async {
+    SharedPreferences.setMockInitialValues({'recent_projects': '{bad json'});
+    expect(await StorageService().getRecentProjects(), isEmpty);
+  });
+
   test('промпт для локальной ИИ содержит факты анализа', () {
     final prompt = state.buildAiPrompt('Demo');
 

@@ -1,3 +1,4 @@
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import '../models/class_node.dart';
@@ -22,7 +23,9 @@ class ProjectScanner {
     int filesCount = 0;
 
     final dir = Directory(rootPath);
-    if (!await dir.exists()) return (allNodes, allRelations, filesCount);
+    if (!await dir.exists()) {
+      throw FileSystemException('Папка проекта не найдена', rootPath);
+    }
 
     final filesToParse = <File>[];
     final parsersForFiles = <LanguageParser>[];
@@ -72,7 +75,8 @@ class ProjectScanner {
         }
       }
     } catch (e) {
-      print('Ошибка при чтении директории: $e');
+      developer.log('Ошибка при чтении директории: $e');
+      rethrow;
     }
 
     // ПРОХОД 1: Находим все классы
@@ -81,13 +85,13 @@ class ProjectScanner {
       allNodes.addAll(nodes);
     }
 
-    // Создаем словарь для связывания классов из разных файлов
-    final classIdMap = <String, String>{};
-    final knownClassNames = <String>{};
+    // У одноимённых классов могут быть разные файлы и языки.
+    final classesByName = <String, List<ClassNode>>{};
     for (final node in allNodes) {
-      classIdMap[node.name] = node.id;
-      knownClassNames.add(node.name);
+      classesByName.putIfAbsent(node.name, () => []).add(node);
     }
+    final knownClassNames = classesByName.keys.toSet();
+    final nodesById = {for (final node in allNodes) node.id: node};
 
     // ПРОХОД 2: Ищем связи
     for (int i = 0; i < filesToParse.length; i++) {
@@ -97,12 +101,23 @@ class ProjectScanner {
       );
 
       for (final rel in relations) {
-        final realToId = classIdMap[rel.toClassId];
-        if (realToId != null) {
+        final source = nodesById[rel.fromClassId];
+        final candidates = classesByName[rel.toClassId] ?? const <ClassNode>[];
+        if (source == null || candidates.isEmpty) continue;
+
+        final inFile = candidates
+            .where((n) => n.filePath == source.filePath)
+            .toList();
+        final inLanguage = candidates
+            .where((n) => n.language == source.language)
+            .toList();
+        final matches = inFile.isNotEmpty ? inFile : inLanguage;
+        // Если имя остаётся неоднозначным, не рисуем произвольную связь.
+        if (matches.length == 1) {
           allRelations.add(
             ClassRelation(
               fromClassId: rel.fromClassId,
-              toClassId: realToId,
+              toClassId: matches.single.id,
               type: rel.type,
             ),
           );
@@ -117,13 +132,10 @@ class ProjectScanner {
     }
     final uniqueNodes = uniqueNodesMap.values.toList();
 
-    print(
-      'Сканирование завершено. Файлов: $filesCount, Классов: ${uniqueNodes.length}, Связей: ${allRelations.length}',
+    final uniqueRelations = allRelations.toSet().toList();
+    developer.log(
+      'Сканирование завершено. Файлов: $filesCount, Классов: ${uniqueNodes.length}, Связей: ${uniqueRelations.length}',
     );
-    return (
-      uniqueNodes,
-      allRelations,
-      filesCount,
-    ); // Возвращаем очищенный список
+    return (uniqueNodes, uniqueRelations, filesCount);
   }
 }

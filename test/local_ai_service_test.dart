@@ -109,4 +109,17 @@ void main() {
       throwsA(isA<LocalAiException>()),
     );
   });
+
+  test('локальная ИИ: внешний адрес отклоняется', () async {
+    expect(
+      () => LocalAiService().generateSummary(
+        config: const AiConfig(
+          endpoint: 'https://example.com/v1/chat/completions',
+          model: 'x',
+        ),
+        prompt: 'test',
+      ),
+      throwsA(isA<LocalAiException>()),
+    );
+  });
 }

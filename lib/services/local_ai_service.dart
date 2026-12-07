@@ -32,11 +32,18 @@ class LocalAiService {
         'http://localhost:11434/v1/chat/completions',
       );
     }
+    if (!{'localhost', '127.0.0.1', '::1'}.contains(uri.host) ||
+        (uri.scheme != 'http' && uri.scheme != 'https')) {
+      throw const LocalAiException(
+        'Укажите адрес локального сервера: localhost или 127.0.0.1.',
+      );
+    }
 
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
 
     try {
       final request = await client.postUrl(uri).timeout(_timeout);
+      request.followRedirects = false;
       request.headers.contentType = ContentType.json;
       request.write(
         jsonEncode({

@@ -17,8 +17,12 @@ class StorageService {
     final jsonString = prefs.getString(_key);
     if (jsonString == null) return [];
 
-    final List<dynamic> jsonList = jsonDecode(jsonString);
-    return jsonList.map((e) => RecentProject.fromJson(e)).toList();
+    try {
+      final List<dynamic> jsonList = jsonDecode(jsonString);
+      return jsonList.map((e) => RecentProject.fromJson(e)).toList();
+    } catch (_) {
+      return [];
+    }
   }
 
   // Добавить проект в историю (и обновить время, если он там уже есть)

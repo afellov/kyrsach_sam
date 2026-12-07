@@ -1,3 +1,4 @@
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import '../../models/class_node.dart';
@@ -50,7 +51,7 @@ class CSharpParser implements LanguageParser {
         );
       }
     } catch (e) {
-      print('Ошибка чтения файла ${file.path}: $e');
+      developer.log('Ошибка чтения файла ${file.path}: $e');
     }
 
     return nodes;

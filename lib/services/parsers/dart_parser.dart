@@ -1,3 +1,4 @@
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:analyzer/dart/analysis/utilities.dart';
@@ -41,7 +42,7 @@ class DartParser implements LanguageParser {
         }
       }
     } catch (e) {
-      print('Ошибка парсинга классов в ${file.path}: $e');
+      developer.log('Ошибка парсинга классов в ${file.path}: $e');
     }
     return nodes;
   }
@@ -85,9 +86,7 @@ class DartParser implements LanguageParser {
               relations.add(
                 ClassRelation(
                   fromClassId: fromClassId,
-                  toClassId: _findIdByName(
-                    superType,
-                  ), // Найдем ID целевого класса
+                  toClassId: superType,
                   type: 'inheritance',
                 ),
               );
@@ -102,7 +101,7 @@ class DartParser implements LanguageParser {
                 relations.add(
                   ClassRelation(
                     fromClassId: fromClassId,
-                    toClassId: _findIdByName(type),
+                    toClassId: type,
                     type: 'usage',
                   ),
                 );
@@ -112,14 +111,8 @@ class DartParser implements LanguageParser {
         }
       }
     } catch (e) {
-      print('Ошибка парсинга связей в ${file.path}: $e');
+      developer.log('Ошибка парсинга связей в ${file.path}: $e');
     }
     return relations;
-  }
-
-  // Вспомогательный метод, чтобы не дублировать код поиска ID
-  String _findIdByName(String name) {
-    // Временный костыль, ID мы пересоберем в сканере
-    return name;
   }
 }

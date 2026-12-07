@@ -1,3 +1,4 @@
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import '../../models/class_node.dart';
@@ -54,7 +55,7 @@ class PythonParser implements LanguageParser {
         );
       }
     } catch (e) {
-      print('Ошибка чтения файла ${file.path}: $e');
+      developer.log('Ошибка чтения файла ${file.path}: $e');
     }
 
     return nodes;
@@ -69,12 +70,21 @@ class PythonParser implements LanguageParser {
     final content = await file.readAsString();
     final lines = content.split('\n');
     String? currentClassName;
+    int? classIndent;
 
     for (final line in lines) {
+      final trimmed = line.trimLeft();
+      if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+      final indent = line.length - trimmed.length;
+      if (classIndent != null && indent <= classIndent) {
+        currentClassName = null;
+        classIndent = null;
+      }
       // 1. Ищем объявление класса и его родителей
       final classMatch = _classRegex.firstMatch(line);
       if (classMatch != null) {
         currentClassName = classMatch.group(1)!;
+        classIndent = indent;
         final parentsStr = classMatch.group(2);
 
         if (parentsStr != null) {

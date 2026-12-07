@@ -113,6 +113,17 @@ class _AnalysisPageState extends State<AnalysisPage> {
                               child: BlocBuilder<ProjectBloc, ProjectState>(
                                 builder: (context, state) {
                                   if (state is! ProjectLoaded) {
+                                    if (state is ProjectError) {
+                                      return const Padding(
+                                        padding: EdgeInsets.all(16),
+                                        child: Text(
+                                          'Не удалось загрузить проект',
+                                          style: TextStyle(
+                                            color: Colors.white70,
+                                          ),
+                                        ),
+                                      );
+                                    }
                                     return const Center(
                                       child: CircularProgressIndicator(),
                                     );
