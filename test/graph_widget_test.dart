@@ -44,7 +44,6 @@ void main() {
             relations: relations,
             anomalyNodeIds: const {'n0', 'n1'},
             ignoredAnomalyIds: const {'n2'},
-            selectedNodeId: 'n0',
             onNodeTap: (_) {},
           ),
         ),
@@ -57,6 +56,7 @@ void main() {
     expect(find.text('Исключённые аномалии (1)'), findsOneWidget);
     expect(find.text('Абстракции (20)'), findsOneWidget);
     expect(find.textContaining('Обычные классы'), findsOneWidget);
+    expect(find.text('связи показаны приглушёнными линиями'), findsOneWidget);
   });
 
   testWidgets('обычные классы всегда серые, фильтр не меняет цвет', (

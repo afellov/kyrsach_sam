@@ -607,6 +607,11 @@ class _GraphLegendBar extends StatelessWidget {
             color: _ignoredAnomalyColor,
             text: 'исключённая аномалия',
           ),
+          if (!hasSelection)
+            const Text(
+              'связи показаны приглушёнными линиями',
+              style: TextStyle(color: Colors.white54, fontSize: 10.5),
+            ),
           if (hasSelection) ...[
             const _LegendOutline(
               color: _selectedColor,
@@ -723,8 +728,7 @@ class _GraphEdgesPainter extends CustomPainter {
 
       Color color;
       if (selected == null) {
-        // Без выбранного класса рёбра скрыты, чтобы не засорять граф.
-        continue;
+        color = isInheritance ? Colors.white30 : Colors.white24;
       } else {
         // С выбранным классом показываем только его собственные связи:
         // входящие — голубые, исходящие — зелёные.
@@ -742,19 +746,19 @@ class _GraphEdgesPainter extends CustomPainter {
 
       final paint = Paint()
         ..color = color
-        ..strokeWidth = 2.4
+        ..strokeWidth = selected == null ? 1.0 : 2.4
         ..style = PaintingStyle.stroke;
 
       final start = _edgePoint(startRect, endRect.center);
       final end = _edgePoint(endRect, startRect.center);
 
-      if (isInheritance) {
+      if (isInheritance || selected == null) {
         canvas.drawLine(start, end, paint);
       } else {
         _drawDashedLine(canvas, start, end, paint);
       }
 
-      _drawArrow(canvas, end, start, paint.color);
+      if (selected != null) _drawArrow(canvas, end, start, paint.color);
     }
   }
 

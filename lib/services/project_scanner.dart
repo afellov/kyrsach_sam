@@ -7,12 +7,15 @@ import 'parsers/language_parser.dart';
 import 'parsers/dart_parser.dart';
 import 'parsers/python_parser.dart';
 import 'parsers/csharp_parser.dart';
+import 'parsers/brace_parser.dart';
 
 class ProjectScanner {
   final List<LanguageParser> _parsers = [
     DartParser(),
     PythonParser(),
     CSharpParser(),
+    BraceParser.java(),
+    BraceParser.typescript(),
   ];
 
   Future<(List<ClassNode>, List<ClassRelation>, int)> scanProject(
